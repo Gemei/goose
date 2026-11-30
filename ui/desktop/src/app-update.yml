@@ -1,5 +1,5 @@
 provider: github
-owner: aaif-goose
+owner: Gemei
 repo: goose
 updaterCacheDirName: goose-updater
 publisherName:
