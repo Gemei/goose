@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntlTestWrapper } from '../i18n/test-utils';
 import type { Message, MessageContent } from '../types/message';
 import MessageList from './MessageList';
-import { endUserGesture, endUserInput } from '../utils/smoothScroll';
+import { endUserGesture, endUserInput } from '../utils/scrollInput';
 
 const renderCounts = vi.hoisted(() => new Map<string, number>());
 
@@ -28,8 +28,8 @@ vi.mock('./UserMessage', () => ({
 // never runs anywhere in unit tests. Force the timed path: a mount with zero
 // messages, the transcript landing mid-load, and the batched hydration that
 // mounts history after the live tail.
-vi.mock('../utils/smoothScroll', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../utils/smoothScroll')>()),
+vi.mock('../utils/scrollInput', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/scrollInput')>()),
   prefersInstantScroll: () => false,
 }));
 

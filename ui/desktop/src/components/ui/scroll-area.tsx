@@ -5,18 +5,13 @@ type ScrollBehavior = 'auto' | 'smooth';
 
 import { cn } from '../../utils';
 import {
-  attachWheelSmoothing,
-  cancelWheelSmoothing,
   endUserGesture,
-  isWheelGlideActive,
   noteUserGesture,
   noteUserInput,
   READING_SETTLE_MS,
-  shouldAnimateScroll,
-  smoothScrollTo,
   userGestureRecent,
   userInputRecent,
-} from '../../utils/smoothScroll';
+} from '../../utils/scrollInput';
 import { logScroll, logScrollMark, logScrollThrottled } from '../../utils/scrollDiagnostics';
 
 export interface ScrollAreaHandle {
@@ -77,8 +72,6 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
     suspendFollowRef.current = suspendFollow;
     const onScrollChangeRef = React.useRef(onScrollChange);
     onScrollChangeRef.current = onScrollChange;
-    const smoothingRef = React.useRef(false);
-    const cancelSmoothRef = React.useRef<(() => void) | null>(null);
 
     isFollowingRef.current = isFollowing;
 
@@ -122,8 +115,7 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
         readingSettleRef.current = 0;
         const viewport = viewportRef.current;
         if (!viewport) return;
-        if (userGestureRecent(80) || isWheelGlideActive(viewport)) return;
-        if (smoothingRef.current) return;
+        if (userGestureRecent(80)) return;
         const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
         if (distance <= 2) return;
         userScrolledUpRef.current = true;
@@ -148,20 +140,11 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
       if (!viewportRef.current) return;
       const viewport = viewportRef.current;
       const target = viewport.scrollHeight - viewport.clientHeight;
-      cancelWheelSmoothing(viewport);
-      cancelSmoothRef.current?.();
-      smoothingRef.current = shouldAnimateScroll();
       logScroll('sa.scrollToBottom', viewport, {
         target,
-        smooth: smoothingRef.current,
         userScrolledUp: userScrolledUpRef.current,
       });
-      cancelSmoothRef.current = smoothScrollTo(viewport, Math.max(0, target), () => {
-        // The tween aims at the bottom as of click time; streaming content
-        // keeps growing underneath and only the next growth tick can re-pin,
-        // which requires smoothingRef cleared once the tween ends.
-        smoothingRef.current = false;
-      });
+      viewport.scrollTop = Math.max(0, target);
       setIsFollowing(true);
       userScrolledUpRef.current = false;
       cancelReadingSettle();
@@ -221,16 +204,8 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
         movedUp,
         gesture: userGestureRecent(350),
         input: userInputRecent(350),
-        smoothing: smoothingRef.current,
         scrolledUp: userScrolledUpRef.current,
       });
-
-      if (smoothingRef.current) {
-        if (currentIsAtBottom) smoothingRef.current = false;
-        setIsScrolled(scrollTop > 0);
-        if (handleScrollProp) handleScrollProp(viewport);
-        return;
-      }
 
       // Leave follow only after the viewport has left the live edge. A tiny
       // upward move while still at the bottom hid the jump-to-bottom control
@@ -314,7 +289,6 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
           scrolledUp: userScrolledUpRef.current,
           scrolling: userScrollingRecently(),
           input: userInputRecent(120),
-          glide: isWheelGlideActive(viewport),
         });
       }
       if (
@@ -323,9 +297,7 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
         !suspendFollowRef.current &&
         !userScrolledUpRef.current &&
         !userScrollingRecently() &&
-        !userInputRecent(120) &&
-        viewport &&
-        !isWheelGlideActive(viewport)
+        !userInputRecent(120)
       ) {
         // Use requestAnimationFrame to ensure DOM has updated
         requestAnimationFrame(() => {
@@ -400,7 +372,8 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
         }, 60);
       };
 
-      const observer = new ResizeObserver(() => {
+      let retryTimer = 0;
+      const onResize = () => {
         maxScrollTopRef.current = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
         logScroll('sa.resize', viewport, {
           follow: isFollowingRef.current,
@@ -408,27 +381,29 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
           scrolledUp: userScrolledUpRef.current,
           scrolling: userScrollingRecently(),
           input: userInputRecent(120),
-          smoothing: smoothingRef.current,
-          glide: isWheelGlideActive(viewport),
         });
-        // A wheel glide in flight is the user moving the view: don't fight it
-        // until the gesture ends, and keep streaming growth corrections idle.
-        if (isWheelGlideActive(viewport)) {
-          logScrollMark('sa.resize.skip', { reason: 'glide' });
-          return;
-        }
-        if (
+        const followingNow =
           autoScrollRef.current &&
           isFollowingRef.current &&
           !suspendFollowRef.current &&
-          !userScrolledUpRef.current &&
+          !userScrolledUpRef.current;
+        if (followingNow && (userScrollingRecently() || userInputRecent(120)) && !retryTimer) {
+          // Growth during the input window has no later resize to re-pin it.
+          // Re-run this check once the window passes; the follow state is read
+          // again then (upstream's pause retry, #13421).
+          retryTimer = window.setTimeout(() => {
+            retryTimer = 0;
+            onResize();
+          }, 130);
+        }
+        if (
+          followingNow &&
           !userScrollingRecently() &&
           // Yield to fresh wheel/pointer input: a resize pin that fires
           // between the input and the coalesced scroll handler resets
           // scrollTop first, so the handler never sees the user's move and
           // follow never detaches. Same window the pins use everywhere else.
-          !userInputRecent(120) &&
-          !smoothingRef.current
+          !userInputRecent(120)
         ) {
           const distanceBefore = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
           if (distanceBefore > viewport.clientHeight) {
@@ -441,7 +416,6 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
             onScrollChangeRef.current?.(false);
           } else {
             logScrollMark('sa.resize.pin', { distanceBefore, height: viewport.scrollHeight });
-            cancelWheelSmoothing(viewport);
             viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'auto' });
             captureAnchor();
             return;
@@ -453,23 +427,15 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
           return;
         }
         // The stored rect is only meaningful while the viewport is where it
-        // was at capture time. If it moved (user gesture, glide, pin, tween),
+        // was at capture time. If it moved (user gesture or pin),
         // the rect delta is that movement, not layout drift — correcting it
         // would replay the user's scroll backwards. Re-capture instead.
         const movedSinceCapture = viewport.scrollTop !== anchor.scrollTop;
-        if (
-          movedSinceCapture ||
-          smoothingRef.current ||
-          isWheelGlideActive(viewport) ||
-          userInputRecent(350) ||
-          userGestureRecent(350)
-        ) {
+        if (movedSinceCapture || userInputRecent(350) || userGestureRecent(350)) {
           logScrollMark('sa.resize.anchor', {
             captured: false,
             reason: movedSinceCapture ? 'moved' : 'gesture',
             delta: viewport.scrollTop - anchor.scrollTop,
-            smoothing: smoothingRef.current,
-            glide: isWheelGlideActive(viewport),
             input: userInputRecent(350),
             gesture: userGestureRecent(350),
           });
@@ -489,12 +455,14 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
           anchor.scrollTop = viewport.scrollTop;
         }
         scheduleAnchorCapture();
-      });
+      };
+      const observer = new ResizeObserver(onResize);
       observer.observe(content);
       captureAnchor();
       viewport.addEventListener('scroll', scheduleAnchorCapture, { passive: true });
       return () => {
         if (anchorCaptureTimer) window.clearTimeout(anchorCaptureTimer);
+        if (retryTimer) window.clearTimeout(retryTimer);
         observer.disconnect();
         viewport.removeEventListener('scroll', scheduleAnchorCapture);
       };
@@ -505,18 +473,11 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
       const viewport = viewportRef.current;
       if (!viewport) return;
 
-      const cancelSmooth = () => {
-        if (!smoothingRef.current) return;
-        cancelSmoothRef.current?.();
-        cancelSmoothRef.current = null;
-        smoothingRef.current = false;
-      };
       // Wheel classification happens in handleScroll; a tick that never
       // leaves the bottom must not hold the growth pin behind the gesture
       // clock, or streaming during at-bottom wheel strokes starves again.
       const onWheel = () => {
         noteUserInput();
-        cancelSmooth();
       };
       const onGesture = () => {
         noteUserGesture();
@@ -539,12 +500,6 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
         root?.removeEventListener('pointerdown', onRootPointerDown);
       };
     }, [handleScrollEvent]);
-
-    React.useEffect(() => {
-      const viewport = viewportRef.current;
-      if (!viewport) return;
-      return attachWheelSmoothing(viewport);
-    }, []);
 
     return (
       <ScrollAreaPrimitive.Root

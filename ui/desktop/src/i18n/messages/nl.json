@@ -4346,12 +4346,6 @@
   "settings.preventSleep.title": {
     "defaultMessage": "Slaapstand voorkomen"
   },
-  "settings.scrollAnimations.description": {
-    "defaultMessage": "Animate wheel and jump-to-bottom scrolling. Turn off for instant scrolling, like a system with animations disabled."
-  },
-  "settings.scrollAnimations.title": {
-    "defaultMessage": "Scroll animations"
-  },
   "settings.theme.description": {
     "defaultMessage": "Pas aan hoe goose eruitziet"
   },

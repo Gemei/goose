@@ -4910,12 +4910,6 @@
   "settings.debug.title": {
     "defaultMessage": "Debug"
   },
-  "settings.scrollAnimations.description": {
-    "defaultMessage": "Animate wheel and jump-to-bottom scrolling. Turn off for instant scrolling, like a system with animations disabled."
-  },
-  "settings.scrollAnimations.title": {
-    "defaultMessage": "Scroll animations"
-  },
   "contextXray.providerManagesContext": {
     "defaultMessage": "{provider} mantiene la propria cronologia della conversazione e riceve da goose solo l'ultimo prompt, quindi non c'è nessuna richiesta da scomporre."
   },

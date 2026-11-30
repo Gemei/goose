@@ -39,18 +39,14 @@ import {
 import { AppEvents } from '../constants/events';
 import { clearTranscriptHighlights, paintTranscriptHighlights } from '../utils/transcriptHighlight';
 import {
-  cancelWheelSmoothing,
   endUserGesture,
-  isWheelGlideActive,
   noteUserGesture,
   noteUserInput,
   prefersInstantScroll,
   READING_SETTLE_MS,
-  shouldAnimateScroll,
-  smoothScrollTo,
   userGestureRecent,
   userInputRecent,
-} from '../utils/smoothScroll';
+} from '../utils/scrollInput';
 import { logScroll, logScrollMark, logScrollThrottled } from '../utils/scrollDiagnostics';
 
 // Rejoin the live edge only when the user is actually at the bottom. A 200px
@@ -435,8 +431,6 @@ function VirtualMessageList({
   const followRef = useRef(true);
   const positionedRef = useRef(false);
   const pendingScrollRef = useRef<number | null>(null);
-  const smoothingRef = useRef(false);
-  const cancelSmoothRef = useRef<(() => void) | null>(null);
   const readingSettleRef = useRef(0);
   const cancelReadingSettle = () => {
     if (readingSettleRef.current) {
@@ -604,23 +598,9 @@ function VirtualMessageList({
     return viewport instanceof HTMLElement ? viewport : null;
   };
 
-  const scrollViewportTo = (viewport: HTMLElement, top: number, smooth = false) => {
+  const scrollViewportTo = (viewport: HTMLElement, top: number) => {
     const nextTop = Math.max(0, top);
-    cancelWheelSmoothing(viewport);
-    cancelSmoothRef.current?.();
-    cancelSmoothRef.current = null;
-    if (smooth) {
-      smoothingRef.current = true;
-      cancelSmoothRef.current = smoothScrollTo(viewport, nextTop, () => {
-        // Clear even if the tween never reaches its target: streaming growth
-        // can move the live edge past a fixed target mid-tween, and a stuck
-        // flag would block every later follow pin until the next gesture.
-        smoothingRef.current = false;
-      });
-    } else {
-      smoothingRef.current = false;
-      viewport.scrollTop = nextTop;
-    }
+    viewport.scrollTop = nextTop;
     pendingScrollRef.current = nextTop;
     scrollTopRef.current = viewport.scrollTop;
   };
@@ -663,12 +643,7 @@ function VirtualMessageList({
         input: userInputRecent(350),
       });
 
-      if (smoothingRef.current) {
-        if (atLiveEdge || echoed) {
-          smoothingRef.current = false;
-          followRef.current = true;
-        }
-      } else if (!echoed) {
+      if (!echoed) {
         searchLockRef.current = false;
         // Only wheel/pointer/touch input proves the user moved the view.
         // Scroll anchoring (a row above converting from its 160px estimate,
@@ -692,9 +667,7 @@ function VirtualMessageList({
               readingSettleRef.current = 0;
               const settled = viewportOf();
               if (!settled) return;
-              if (userGestureRecent(80) || isWheelGlideActive(settled) || smoothingRef.current) {
-                return;
-              }
+              if (userGestureRecent(80)) return;
               const settledDistance =
                 settled.scrollHeight - settled.scrollTop - settled.clientHeight;
               if (settledDistance <= 2) {
@@ -721,12 +694,6 @@ function VirtualMessageList({
     };
 
     read();
-    const cancelSmooth = () => {
-      if (!smoothingRef.current) return;
-      cancelSmoothRef.current?.();
-      cancelSmoothRef.current = null;
-      smoothingRef.current = false;
-    };
     let scrollFrame = 0;
     const queueRead = () => {
       if (scrollFrame) return;
@@ -739,7 +706,6 @@ function VirtualMessageList({
     // events), so a tick that never leaves the live edge cannot hold the pin.
     const onWheel = () => {
       noteUserInput();
-      cancelSmooth();
     };
     const onGesture = () => {
       noteUserGesture();
@@ -832,7 +798,7 @@ function VirtualMessageList({
         // frame is the sawtooth. While the user is moving the view, queue
         // every row for the idle pass instead of revealing ahead of them:
         // only rows the browser actually brings on screen pay layout now.
-        const gesturing = userGestureRecent(120) || isWheelGlideActive(viewport);
+        const gesturing = userGestureRecent(120);
         const immediateBudget = gesturing ? 0 : 4;
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
@@ -861,21 +827,14 @@ function VirtualMessageList({
   useLayoutEffect(() => {
     const viewport = viewportOf();
     if (!viewport) return;
-    // A glide is the user moving the view; so is any real scroll movement
-    // within the last 120ms (trackpads have no glide to detect). Skipping the
-    // pin for that window keeps a streaming flush from yanking the user back
-    // down in the frame before follow detaches.
-    if (
-      searchLockRef.current ||
-      smoothingRef.current ||
-      isWheelGlideActive(viewport) ||
-      userGestureRecent(120)
-    ) {
+    // Any real user scroll movement within the last 120ms means the user is
+    // moving the view. Skipping the pin for that window keeps a streaming
+    // flush from yanking the user back down in the frame before follow
+    // detaches.
+    if (searchLockRef.current || userGestureRecent(120)) {
       logScrollMark('ml.pin.skip', {
         reason: 'gesture',
         search: searchLockRef.current,
-        smoothing: smoothingRef.current,
-        glide: isWheelGlideActive(viewport),
         gesture: userGestureRecent(120),
         loading: loadingHistoryRef.current,
       });
@@ -926,12 +885,8 @@ function VirtualMessageList({
     if (!list || !viewport) return;
 
     let frame = 0;
-    const observer = new ResizeObserver(() => {
-      maxScrollTopRef.current = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-      logScroll('ml.resize', viewport, {
-        loading: loadingHistoryRef.current,
-        follow: followRef.current,
-      });
+    let retryTimer = 0;
+    const queueGrowthPin = () => {
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
@@ -941,19 +896,22 @@ function VirtualMessageList({
           });
           return;
         }
-        if (
-          smoothingRef.current ||
-          isWheelGlideActive(viewport) ||
-          userGestureRecent(120) ||
-          userInputRecent(120)
-        ) {
+        if (userGestureRecent(120) || userInputRecent(120)) {
           logScrollMark('ml.growth.skip', {
-            reason: 'gesture-or-smoothing',
-            smoothing: smoothingRef.current,
-            glide: isWheelGlideActive(viewport),
+            reason: 'gesture',
             gesture: userGestureRecent(120),
             input: userInputRecent(120),
           });
+          // Growth that lands mid-gesture (the last chunk, a late image) has
+          // no later resize to re-pin it. Retry once the input window passes;
+          // the follow check above runs again, so a reader who scrolled away
+          // stays put (same idea as upstream's pause retry, #13421).
+          if (!retryTimer) {
+            retryTimer = window.setTimeout(() => {
+              retryTimer = 0;
+              queueGrowthPin();
+            }, 130);
+          }
           return;
         }
         const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
@@ -964,11 +922,20 @@ function VirtualMessageList({
         scrollViewportTo(viewport, viewport.scrollHeight - viewport.clientHeight);
         logScroll('ml.growth.pin', viewport, { distanceBefore: distance });
       });
+    };
+    const observer = new ResizeObserver(() => {
+      maxScrollTopRef.current = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      logScroll('ml.resize', viewport, {
+        loading: loadingHistoryRef.current,
+        follow: followRef.current,
+      });
+      queueGrowthPin();
     });
     observer.observe(list);
     return () => {
       observer.disconnect();
       if (frame) window.cancelAnimationFrame(frame);
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [sessionId]);
 
@@ -1018,9 +985,8 @@ function VirtualMessageList({
       const viewport = viewportOf();
       if (!viewport) return;
       searchLockRef.current = false;
-      const animate = shouldAnimateScroll();
-      followRef.current = !animate;
-      scrollViewportTo(viewport, viewport.scrollHeight - viewport.clientHeight, animate);
+      followRef.current = true;
+      scrollViewportTo(viewport, viewport.scrollHeight - viewport.clientHeight);
     };
     window.addEventListener(AppEvents.SCROLL_CHAT_TO_BOTTOM, scrollToEnd);
     return () => window.removeEventListener(AppEvents.SCROLL_CHAT_TO_BOTTOM, scrollToEnd);

@@ -22,19 +22,12 @@ import TelemetrySettings from './TelemetrySettings';
 import { trackSettingToggled } from '../../../utils/analytics';
 import type { LanguageSetting } from '../../../utils/settings';
 import { configureScrollDiagnostics } from '../../../utils/scrollDiagnostics';
-import { configureScrollAnimations } from '../../../utils/smoothScroll';
 
 const i18n = defineMessages({
   appearanceTitle: { id: 'settings.appearance.title', defaultMessage: 'Appearance' },
   appearanceDesc: {
     id: 'settings.appearance.description',
     defaultMessage: 'Configure how goose appears on your system',
-  },
-  scrollAnimations: { id: 'settings.scrollAnimations.title', defaultMessage: 'Scroll animations' },
-  scrollAnimationsDesc: {
-    id: 'settings.scrollAnimations.description',
-    defaultMessage:
-      'Animate wheel and jump-to-bottom scrolling. Turn off for instant scrolling, like a system with animations disabled.',
   },
   notifications: { id: 'settings.notifications.title', defaultMessage: 'Notifications' },
   notificationsDesc: {
@@ -213,7 +206,6 @@ export default function AppSettingsSection({ scrollToSection }: AppSettingsSecti
   const [isMacOS, setIsMacOS] = useState(false);
   const [isDockSwitchDisabled, setIsDockSwitchDisabled] = useState(false);
   const [showNotificationModal, setShowNotificationModal] = useState(false);
-  const [scrollAnimations, setScrollAnimations] = useState(false);
   const [debugLogging, setDebugLogging] = useState(false);
   const [showPricing, setShowPricing] = useState(true);
   const [language, setLanguage] = useState<LanguageSetting>('system');
@@ -244,11 +236,6 @@ export default function AppSettingsSection({ scrollToSection }: AppSettingsSecti
   useEffect(() => {
     window.electron.getSetting('showPricing').then(setShowPricing);
     window.electron.getSetting('language').then((value) => setLanguage(value ?? 'system'));
-    window.electron.getSetting('scrollAnimations').then((value) => {
-      const enabled = value === true;
-      setScrollAnimations(enabled);
-      configureScrollAnimations(enabled);
-    });
     window.electron.getSetting('debugLogging').then((value) => {
       setDebugLogging(!!value);
       configureScrollDiagnostics(!!value);
@@ -362,13 +349,6 @@ export default function AppSettingsSection({ scrollToSection }: AppSettingsSecti
     trackSettingToggled('cost_tracking', checked);
     // Trigger event for other components
     window.dispatchEvent(new CustomEvent('showPricingChanged'));
-  };
-
-  const handleScrollAnimationsToggle = async (checked: boolean) => {
-    setScrollAnimations(checked);
-    configureScrollAnimations(checked);
-    await window.electron.setSetting('scrollAnimations', checked);
-    trackSettingToggled('scroll_animations', checked);
   };
 
   const handleDebugLoggingToggle = async (checked: boolean) => {
@@ -547,24 +527,6 @@ export default function AppSettingsSection({ scrollToSection }: AppSettingsSecti
               </div>
             </div>
           )}
-
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-text-primary text-xs">
-                {intl.formatMessage(i18n.scrollAnimations)}
-              </h3>
-              <p className="text-xs text-text-secondary max-w-md mt-[2px]">
-                {intl.formatMessage(i18n.scrollAnimationsDesc)}
-              </p>
-            </div>
-            <div className="flex items-center">
-              <Switch
-                checked={scrollAnimations}
-                onCheckedChange={handleScrollAnimationsToggle}
-                variant="mono"
-              />
-            </div>
-          </div>
         </CardContent>
       </Card>
 

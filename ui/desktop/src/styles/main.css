@@ -690,19 +690,6 @@ pre:has(> code.bg-inline-code) {
 
 /* After history has laid out, skip paint/layout of offscreen cards. auto
    intrinsic size remembers the measured height so scrolling does not hitch. */
-
-/* Keep scrolling on the compositor for the chat: hints the browser that the
-   scroll position moves every frame and that the content subtree can live in
-   its own pre-painted layers, so wheel glides do not trigger main-thread
-   layout or paint work per frame. */
-.chat-scroll-area > [data-radix-scroll-area-viewport] {
-  will-change: scroll-position;
-}
-
-.chat-scroll-area [data-radix-scroll-area-viewport] > div {
-  will-change: transform;
-}
-
 .chat-history-settled > [data-testid='message-container'] {
   content-visibility: auto;
   contain-intrinsic-size: auto 160px;

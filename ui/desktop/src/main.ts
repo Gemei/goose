@@ -423,7 +423,7 @@ if (process.env.ENABLE_PLAYWRIGHT) {
   app.commandLine.appendSwitch('remote-debugging-port', debugPort);
 }
 
-// Scroll animations ride the GPU compositor; this is the "is it actually on?" check.
+// Compositor scrolling and content-visibility lean on GPU acceleration; this is the "is it actually on?" check.
 // Default on for now; set GOOSE_GPU_STATUS=0 to opt out.
 if (process.env.GOOSE_GPU_STATUS !== '0') {
   app.whenReady().then(async () => {
@@ -1948,7 +1948,6 @@ const validSettingKeys: Set<string> = new Set([
   'enableWakelock',
   'enableNotifications',
   'spellcheckEnabled',
-  'scrollAnimations',
   'debugLogging',
   'externalGoosed',
   'globalShortcut',

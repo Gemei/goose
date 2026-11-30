@@ -1,12 +1,14 @@
 // Upstream's auto-follow suite (aaif-goose/goose#13421). This fork keeps its own
 // ScrollArea follow engine (48px resume band, reading-settle detach, coalesced
 // scroll handling, synchronous resize pins), so the cases that assert upstream's
-// rAF-queue internals or its 200px threshold are skipped. The behavioral cases
-// that apply to both engines still run.
+// rAF-queue internals or its 200px threshold, or that treat a bare scroll event
+// as user input, are skipped. The behavioral cases that apply to both engines
+// still run.
 import { createRef, StrictMode, useLayoutEffect } from 'react';
 import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrollArea, type ScrollAreaHandle } from './scroll-area';
+import { endUserGesture, endUserInput } from '../../utils/scrollInput';
 
 type ResizeCallback = ConstructorParameters<typeof ResizeObserver>[0];
 type FrameCallback = Parameters<typeof requestAnimationFrame>[0];
@@ -95,6 +97,9 @@ function renderScrollArea(autoScroll = true) {
 }
 
 beforeEach(() => {
+  // The input clocks are module state; a wheel in one test must not leak.
+  endUserGesture();
+  endUserInput();
   vi.useFakeTimers();
   ResizeObserverStub.instances = [];
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
@@ -279,6 +284,23 @@ describe('ScrollArea auto-follow', () => {
     settle();
     expect(viewport.scrollTo).not.toHaveBeenCalled();
     expect(frames.size).toBe(0);
+  });
+
+  // Fork addition: growth that lands inside the real-input window is held,
+  // then re-pinned once the window passes without another resize.
+  it('re-pins growth that landed during a wheel once input goes quiet', () => {
+    const { ref, viewport, content } = renderScrollArea();
+    expect(viewport.scrollTop).toBe(600);
+    act(() => {
+      viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true }));
+    });
+    setHeight(viewport, 1260);
+    resize(content);
+    expect(viewport.scrollTop).toBe(600);
+
+    settle();
+    expect(ref.current!.isFollowing).toBe(true);
+    expect(viewport.scrollTop).toBe(860);
   });
 
   it('follows initial content after StrictMode effect replay', () => {

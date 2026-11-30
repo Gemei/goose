@@ -4910,12 +4910,6 @@
   "settings.debug.title": {
     "defaultMessage": "Debug"
   },
-  "settings.scrollAnimations.description": {
-    "defaultMessage": "Animate wheel and jump-to-bottom scrolling. Turn off for instant scrolling, like a system with animations disabled."
-  },
-  "settings.scrollAnimations.title": {
-    "defaultMessage": "Scroll animations"
-  },
   "contextXray.providerManagesContext": {
     "defaultMessage": "{provider}는 자체 대화 기록을 유지하고 goose에서 최신 프롬프트만 받으므로 분석할 요청이 없습니다."
   },

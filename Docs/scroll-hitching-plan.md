@@ -580,3 +580,13 @@ snaps the last <=4px to the wheel target once input goes idle, and the max
 duration is measured from the last wheel event so a continuous gesture is not
 cut at 600ms. New smoothScroll test asserts a notch lands exactly on target.
 Scoped vitest 41/41.
+## Status: smooth-scroll animation removed (2026-11-30)
+
+The JS wheel glide, the jump-to-bottom tween, and the opt-in "Scroll animations"
+setting were removed; `smoothScroll.ts` is gone. Chat scrolling is native. The
+real-input clocks the follow logic relies on now live in
+`ui/desktop/src/utils/scrollInput.ts`. Everything above that mentions glides,
+`cancelWheelSmoothing` or `isWheelGlideActive` is historical. Virtualization,
+pre-warm, content-visibility, follow pins and anchor preservation are unchanged.
+Growth pins skipped during the real-input window now retry once the window
+passes (the pause-retry idea from upstream #13421).

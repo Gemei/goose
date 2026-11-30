@@ -4,7 +4,7 @@ import { act, render, screen } from '@testing-library/react';
 import type { ImageData, Message, MessageContent } from '../types/message';
 import { IntlTestWrapper } from '../i18n/test-utils';
 import MessageList from './MessageList';
-import { endUserGesture, endUserInput } from '../utils/smoothScroll';
+import { endUserGesture, endUserInput } from '../utils/scrollInput';
 
 const renderCounts = vi.hoisted(() => new Map<string, number>());
 const messageUpdateCallbacks = vi.hoisted(

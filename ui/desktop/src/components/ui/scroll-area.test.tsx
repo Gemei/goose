@@ -1,7 +1,7 @@
 import { act, render } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ScrollArea } from './scroll-area';
-import { endUserGesture, endUserInput } from '../../utils/smoothScroll';
+import { endUserGesture, endUserInput } from '../../utils/scrollInput';
 
 // Radix ScrollArea internals observe thumb sizes; jsdom ships no
 // ResizeObserver and the pinned-content check bails without one.

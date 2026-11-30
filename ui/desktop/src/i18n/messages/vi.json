@@ -4910,12 +4910,6 @@
   "settings.debug.title": {
     "defaultMessage": "Debug"
   },
-  "settings.scrollAnimations.description": {
-    "defaultMessage": "Animate wheel and jump-to-bottom scrolling. Turn off for instant scrolling, like a system with animations disabled."
-  },
-  "settings.scrollAnimations.title": {
-    "defaultMessage": "Scroll animations"
-  },
   "contextXray.providerManagesContext": {
     "defaultMessage": "{provider} giữ lịch sử hội thoại riêng và chỉ nhận lời nhắc mới nhất từ goose, nên không có yêu cầu nào để phân tích."
   },
