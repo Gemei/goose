@@ -114,3 +114,12 @@ live-in-desktop-design
 /Build Notes.txt
 /gpu-probe*.ps1
 /index
+
+# Fork: local Rust/Node toolchain and build cache (lives inside the repo on Windows)
+/goose-build/
+
+# Fork: decrypted goose secrets exports (DPAPI recovery); never commit
+secrets*.decrypted*
+*.decrypted.yaml
+*.decrypted.yml
+*.decrypted.json
