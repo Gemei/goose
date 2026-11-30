@@ -9,6 +9,14 @@ import type { JsonSchema } from './ui/JsonSchemaForm';
 import QuestionnaireForm from './QuestionnaireForm';
 
 const i18n = defineMessages({
+  requestedBy: {
+    id: 'elicitationRequest.requestedBy',
+    defaultMessage: 'Requested by: {requester}',
+  },
+  unknownRequester: {
+    id: 'elicitationRequest.unknownRequester',
+    defaultMessage: 'Unknown ACP server',
+  },
   cancelled: {
     id: 'elicitationRequest.cancelled',
     defaultMessage: 'Information request was cancelled.',
@@ -23,11 +31,11 @@ const i18n = defineMessages({
   },
   expired: {
     id: 'elicitationRequest.expired',
-    defaultMessage: 'This request has expired. The extension will need to ask again.',
+    defaultMessage: 'This request has expired. The requester will need to ask again.',
   },
   defaultMessage: {
     id: 'elicitationRequest.defaultMessage',
-    defaultMessage: 'Goose needs some information from you.',
+    defaultMessage: 'More information is needed.',
   },
   askingHeader: {
     id: 'elicitationRequest.askingHeader',
@@ -51,7 +59,7 @@ const i18n = defineMessages({
   },
   submitError: {
     id: 'elicitationRequest.submitError',
-    defaultMessage: 'This request is no longer active. The extension will need to ask again.',
+    defaultMessage: 'This request is no longer active. The requester will need to ask again.',
   },
 });
 
@@ -124,7 +132,14 @@ export default function ElicitationRequest({
     return null;
   }
 
-  const { id: elicitationId, message, requested_schema } = actionRequiredContent.data;
+  const { id: elicitationId, message, requested_schema, requester } = actionRequiredContent.data;
+  const requesterLabel = (
+    <p className="text-sm font-medium text-text-primary">
+      {intl.formatMessage(i18n.requestedBy, {
+        requester: <bdi>{requester ?? intl.formatMessage(i18n.unknownRequester)}</bdi>,
+      })}
+    </p>
+  );
 
   const schema = (requested_schema ?? {}) as JsonSchema;
   const hasSchemaFields = Boolean(schema.properties && Object.keys(schema.properties).length > 0);
@@ -176,6 +191,7 @@ export default function ElicitationRequest({
   if (isCancelledMessage) {
     return (
       <div className="goose-message-content bg-background-secondary rounded-2xl px-4 py-2 text-text-primary">
+        {requesterLabel}
         {intl.formatMessage(i18n.cancelled)}
       </div>
     );
@@ -184,6 +200,7 @@ export default function ElicitationRequest({
   if (submitted) {
     return (
       <div className="goose-message-content bg-background-secondary rounded-2xl px-4 py-2 text-text-primary">
+        {requesterLabel}
         <div className="flex items-center gap-2">
           <svg
             className="w-5 h-5 text-gray-500"
@@ -215,6 +232,7 @@ export default function ElicitationRequest({
   if (isExpired) {
     return (
       <div className="goose-message-content bg-background-secondary rounded-2xl px-4 py-2 text-text-primary">
+        {requesterLabel}
         <div className="flex items-center gap-2 text-text-secondary">
           <svg
             className="w-5 h-5"
@@ -244,9 +262,12 @@ export default function ElicitationRequest({
             {intl.formatMessage(i18n.askingHeader)}
           </div>
         ) : (
-          <div className="flex justify-between items-start gap-4">
-            <span>{message || intl.formatMessage(i18n.defaultMessage)}</span>
-          </div>
+          <>
+            {requesterLabel}
+            <div className="flex justify-between items-start gap-4">
+              <span>{message || intl.formatMessage(i18n.defaultMessage)}</span>
+            </div>
+          </>
         )}
       </div>
       <div className="goose-message-content bg-background-primary border border-border-primary dark:border-gray-700 rounded-b-2xl px-4 py-3">

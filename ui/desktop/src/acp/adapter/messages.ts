@@ -46,6 +46,7 @@ export function applyContentChunk(
     let metadata: Message['metadata'] = {
       ...existing.message.metadata,
       outputTokenLimitReached: gooseMeta.outputTokenLimitReached,
+      outputTokenLimitKind: gooseMeta.outputTokenLimitKind,
       fallbackContent: shouldSkipFallbackChunk ? undefined : gooseMeta.fallbackContent,
     };
     if (gooseMeta.operationLogs) {
@@ -92,6 +93,7 @@ export function applyContentChunk(
         ...DEFAULT_VISIBLE_MESSAGE_METADATA,
         ...(gooseMeta.steer ? { steer: true } : {}),
         outputTokenLimitReached: gooseMeta.outputTokenLimitReached,
+        outputTokenLimitKind: gooseMeta.outputTokenLimitKind,
         fallbackContent: gooseMeta.fallbackContent,
         ...(gooseMeta.operationLogs ? { operationLogs: gooseMeta.operationLogs } : {}),
       },
@@ -140,6 +142,7 @@ export function applyThoughtChunk(
     {
       ...message.metadata,
       outputTokenLimitReached: gooseMeta.outputTokenLimitReached,
+      outputTokenLimitKind: gooseMeta.outputTokenLimitKind,
       ...(gooseMeta.operationLogs ? { operationLogs: gooseMeta.operationLogs } : {}),
     },
     'assistant',

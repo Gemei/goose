@@ -73,6 +73,7 @@ function elicitationRequest(sessionId: string): AcpElicitationRequest {
   return {
     id: 'acp_elicitation_1',
     sessionId,
+    requester: 'Calendar',
     request: {
       mode: 'form',
       sessionId,
@@ -683,6 +684,7 @@ describe('acpChatSessionStore', () => {
         actionType: 'elicitation',
         id: 'acp_elicitation_1',
         message: 'Choose a project',
+        requester: 'Calendar',
       },
     });
   });
@@ -706,6 +708,7 @@ describe('acpChatSessionStore', () => {
         isSubmitted: true,
         isCancelled: false,
         isDeclined: false,
+        requester: 'Calendar',
       },
     });
   });
@@ -729,6 +732,7 @@ describe('acpChatSessionStore', () => {
         isSubmitted: false,
         isCancelled: true,
         isDeclined: false,
+        requester: 'Calendar',
       },
     });
   });
@@ -752,6 +756,7 @@ describe('acpChatSessionStore', () => {
         isSubmitted: false,
         isCancelled: false,
         isDeclined: true,
+        requester: 'Calendar',
       },
     });
   });

@@ -2028,6 +2028,11 @@ ipcMain.handle('get-acp-url', async (event) => {
   return gooseServeLeases.getAcpUrl(windowId) ?? null;
 });
 
+ipcMain.handle('get-acp-connection-info', (event) => {
+  const windowId = BrowserWindow.fromWebContents(event.sender)?.id;
+  return windowId ? gooseServeLeases.getAcpConnectionInfo(windowId) : null;
+});
+
 // Handle menu bar icon visibility
 ipcMain.handle('set-menu-bar-icon', async (_event, show: boolean) => {
   updateSettings((s) => {
