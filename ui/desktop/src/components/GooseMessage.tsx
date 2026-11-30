@@ -6,6 +6,7 @@ import MarkdownContent from './MarkdownContent';
 import { StreamingMarkdownContent } from './MarkdownContent';
 import ThinkingContent from './ThinkingContent';
 import ToolCallWithResponse from './ToolCallWithResponse';
+import FinalOutputLine, { isFinalOutputToolRequest } from './FinalOutputLine';
 import {
   getTextAndImageContent,
   getThinkingContent,
@@ -104,11 +105,7 @@ function GooseMessage({
       <div className="flex flex-col w-full min-w-0">
         {thinkingContent && (
           <div className="group">
-            <ThinkingContent
-              content={thinkingContent}
-              isExpanded={false}
-              isStreaming={isStreaming}
-            />
+            <ThinkingContent content={thinkingContent} isStreaming={isStreaming} />
             {!displayText.trim() && imagePaths.length === 0 && toolRequests.length === 0 && (
               <div className="relative flex items-center justify-between">
                 <div
@@ -121,7 +118,7 @@ function GooseMessage({
                   {!isStreaming && !hideTimestamp && timestamp}
                 </div>
                 {!isStreaming && hasMessageDetails && (
-                  <div className="pt-1 transition-all duration-200 opacity-0 group-hover:opacity-100 -translate-y-4 group-hover:translate-y-0">
+                  <div className="pt-1 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
                     <MessageUsageStats
                       usage={message.metadata.usage}
                       operationLogs={message.metadata.operationLogs}
@@ -166,7 +163,7 @@ function GooseMessage({
                   </div>
                 )}
                 {!isStreaming && hasMessageDetails && (
-                  <div className="pt-1 transition-all duration-200 opacity-0 group-hover:opacity-100 -translate-y-4 group-hover:translate-y-0">
+                  <div className="pt-1 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
                     <MessageUsageStats
                       usage={message.metadata.usage}
                       operationLogs={message.metadata.operationLogs}
@@ -190,18 +187,25 @@ function GooseMessage({
                   );
                   return (
                     <div className="goose-message-tool" key={toolRequest.id}>
-                      <ToolCallWithResponse
-                        sessionId={sessionId}
-                        isCancelledMessage={false}
-                        toolRequest={toolRequest}
-                        toolResponse={toolState.response}
-                        notifications={toolNotifications[toolIndex]}
-                        isStreamingMessage={isStreaming}
-                        isPendingApproval={toolState.isPending}
-                        append={append}
-                        confirmationContent={toolState.confirmation}
-                        isApprovalClicked={isApprovalClicked}
-                      />
+                      {isFinalOutputToolRequest(toolRequest) ? (
+                        <FinalOutputLine
+                          toolResponse={toolState.response}
+                          isStreaming={isStreaming}
+                        />
+                      ) : (
+                        <ToolCallWithResponse
+                          sessionId={sessionId}
+                          isCancelledMessage={false}
+                          toolRequest={toolRequest}
+                          toolResponse={toolState.response}
+                          notifications={toolNotifications[toolIndex]}
+                          isStreamingMessage={isStreaming}
+                          isPendingApproval={toolState.isPending}
+                          append={append}
+                          confirmationContent={toolState.confirmation}
+                          isApprovalClicked={isApprovalClicked}
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -217,7 +221,7 @@ function GooseMessage({
                   {!isStreaming && !hideTimestamp && timestamp}
                 </div>
                 {!isStreaming && hasMessageDetails && (
-                  <div className="pt-1 transition-all duration-200 opacity-0 group-hover:opacity-100 -translate-y-4 group-hover:translate-y-0">
+                  <div className="pt-1 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
                     <MessageUsageStats
                       usage={message.metadata.usage}
                       operationLogs={message.metadata.operationLogs}

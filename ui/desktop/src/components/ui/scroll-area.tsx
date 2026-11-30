@@ -64,6 +64,9 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
     const [isFollowing, setIsFollowing] = React.useState(true);
     const [isScrolled, setIsScrolled] = React.useState(false);
     const isFollowingRef = React.useRef(true);
+    // Read by the ResizeObserver so a non-auto-scrolling area never pins.
+    const autoScrollRef = React.useRef(autoScroll);
+    autoScrollRef.current = autoScroll;
     const userScrolledUpRef = React.useRef(false);
     const lastScrollHeightRef = React.useRef(0);
     // Cached `scrollHeight - clientHeight`, refreshed on resize. The scroll
@@ -415,6 +418,7 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
           return;
         }
         if (
+          autoScrollRef.current &&
           isFollowingRef.current &&
           !suspendFollowRef.current &&
           !userScrolledUpRef.current &&

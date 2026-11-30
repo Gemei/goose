@@ -10,6 +10,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 const HEADER: &str = "goose-dpapi-v1";
 /// Binds the ciphertext to this application. It is not a password.
+#[cfg(windows)]
 const ENTROPY: &[u8] = b"goose-secrets-v1";
 
 #[derive(Debug)]

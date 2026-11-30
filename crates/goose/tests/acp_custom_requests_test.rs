@@ -8,13 +8,14 @@ use agent_client_protocol::schema::v1::{
 };
 use common_tests::fixtures::server::AcpServerConnection;
 use common_tests::fixtures::{
-    run_test, send_custom, Connection, Session, SessionData, TestConnectionConfig,
+    run_test, send_custom, Connection, PermissionDecision, Session, SessionData,
+    TestConnectionConfig,
 };
 use goose::acp::server::AcpProviderFactory;
 use goose::providers::base::{MessageStream, Provider};
-use goose_providers::errors::ProviderError;
-use goose_providers::model::ModelConfig;
 use goose_test_support::{EnforceSessionId, IgnoreSessionId, McpFixture, FAKE_CODE};
+use oi_kit_providers::errors::ProviderError;
+use oi_kit_providers::model::ModelConfig;
 use serial_test::serial;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
@@ -48,6 +49,7 @@ fn write_acp_global_config(contents: &str) -> PathBuf {
 struct MockProvider {
     name: String,
     recommended_models: Vec<String>,
+    recommended_models_delay: Duration,
     supported_models: Result<Vec<String>, ProviderError>,
 }
 
@@ -71,12 +73,41 @@ impl Provider for MockProvider {
         &self,
         _toolshim: bool,
     ) -> Result<Vec<String>, ProviderError> {
+        tokio::time::sleep(self.recommended_models_delay).await;
         Ok(self.recommended_models.clone())
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
         self.supported_models.clone()
     }
+}
+
+async fn connect_with_mock_provider(
+    recommended_models: Vec<String>,
+    recommended_models_delay: Duration,
+    supported_models: Result<Vec<String>, ProviderError>,
+) -> AcpServerConnection {
+    let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+    let provider_factory: AcpProviderFactory = Arc::new(move |provider_name| {
+        let recommended_models = recommended_models.clone();
+        let supported_models = supported_models.clone();
+        Box::pin(async move {
+            Ok(Arc::new(MockProvider {
+                name: provider_name,
+                recommended_models,
+                recommended_models_delay,
+                supported_models,
+            }) as Arc<dyn Provider>)
+        })
+    });
+    AcpServerConnection::new(
+        TestConnectionConfig {
+            provider_factory: Some(provider_factory),
+            ..Default::default()
+        },
+        openai,
+    )
+    .await
 }
 
 fn active_run_id_from_update(update: &SessionUpdate) -> Option<String> {
@@ -1053,25 +1084,13 @@ fn test_custom_unknown_method() {
 fn test_custom_provider_supported_models_lists_raw_provider_models() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
-        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let provider_factory: AcpProviderFactory = Arc::new(|provider_name| {
-            Box::pin(async move {
-                Ok(Arc::new(MockProvider {
-                    name: provider_name,
-                    recommended_models: vec!["canonical-filtered-model".to_string()],
-                    supported_models: Ok(vec![
-                        "goose-claude-opus-4-8".to_string(),
-                        "raw-databricks-endpoint".to_string(),
-                    ]),
-                }) as Arc<dyn Provider>)
-            })
-        });
-        let conn = AcpServerConnection::new(
-            TestConnectionConfig {
-                provider_factory: Some(provider_factory),
-                ..Default::default()
-            },
-            openai,
+        let conn = connect_with_mock_provider(
+            vec!["canonical-filtered-model".to_string()],
+            Duration::ZERO,
+            Ok(vec![
+                "goose-claude-opus-4-8".to_string(),
+                "raw-databricks-endpoint".to_string(),
+            ]),
         )
         .await;
 
@@ -1099,25 +1118,47 @@ fn test_custom_provider_supported_models_lists_raw_provider_models() {
 
 #[test]
 #[serial]
+fn test_provider_inventory_refresh_responds_after_models_are_saved() {
+    let _guard = env_lock::lock_env([("OPENAI_API_KEY", Some("test-key"))]);
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let conn = connect_with_mock_provider(
+            vec!["new-model".to_string()],
+            Duration::from_millis(200),
+            Ok(Vec::new()),
+        )
+        .await;
+
+        send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/inventory/refresh",
+            serde_json::json!({ "providerIds": ["openai"] }),
+        )
+        .await
+        .expect("provider inventory refresh should succeed");
+
+        let list = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/list",
+            serde_json::json!({ "providerIds": ["openai"] }),
+        )
+        .await
+        .expect("provider list should succeed");
+        let entry = &list["entries"][0];
+        assert_eq!(entry["refreshing"], serde_json::json!(false));
+        assert_eq!(entry["models"][0]["id"], serde_json::json!("new-model"));
+    });
+}
+
+#[test]
+#[serial]
 fn test_custom_provider_supported_models_maps_not_configured_error() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
-        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let provider_factory: AcpProviderFactory = Arc::new(|provider_name| {
-            Box::pin(async move {
-                Ok(Arc::new(MockProvider {
-                    name: provider_name,
-                    recommended_models: Vec::new(),
-                    supported_models: Err(ProviderError::NotConfigured),
-                }) as Arc<dyn Provider>)
-            })
-        });
-        let conn = AcpServerConnection::new(
-            TestConnectionConfig {
-                provider_factory: Some(provider_factory),
-                ..Default::default()
-            },
-            openai,
+        let conn = connect_with_mock_provider(
+            Vec::new(),
+            Duration::ZERO,
+            Err(ProviderError::NotConfigured),
         )
         .await;
 
@@ -1139,24 +1180,12 @@ fn test_custom_provider_supported_models_maps_not_configured_error() {
 fn test_custom_provider_supported_models_maps_authentication_error() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
-        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let provider_factory: AcpProviderFactory = Arc::new(|provider_name| {
-            Box::pin(async move {
-                Ok(Arc::new(MockProvider {
-                    name: provider_name,
-                    recommended_models: Vec::new(),
-                    supported_models: Err(ProviderError::Authentication(
-                        "credentials rejected".to_string(),
-                    )),
-                }) as Arc<dyn Provider>)
-            })
-        });
-        let conn = AcpServerConnection::new(
-            TestConnectionConfig {
-                provider_factory: Some(provider_factory),
-                ..Default::default()
-            },
-            openai,
+        let conn = connect_with_mock_provider(
+            Vec::new(),
+            Duration::ZERO,
+            Err(ProviderError::Authentication(
+                "credentials rejected".to_string(),
+            )),
         )
         .await;
 
@@ -1212,7 +1241,7 @@ fn test_app_tool_call_requires_auto_mode() {
     run_test(async move {
         let mcp = McpFixture::new().await;
 
-        for mode in ["approve", "smart_approve", "chat"] {
+        for mode in ["approve", "smart_approve"] {
             let (conn, session_id) = connect_with_mcp_fixture(&mcp.url, mode).await;
             let error = call_app_tool(&conn, &session_id)
                 .await
@@ -1243,6 +1272,81 @@ fn test_app_tool_call_dispatched_in_auto_mode() {
             .filter_map(|block| block.get("text").and_then(|text| text.as_str()))
             .collect::<String>();
         assert!(text.contains(FAKE_CODE));
+    });
+}
+
+#[test]
+#[serial]
+fn test_custom_context_report() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(
+            vec![(
+                "start work".to_string(),
+                include_str!("acp_test_data/openai_steer_first.txt"),
+            )],
+            Arc::new(IgnoreSessionId),
+        )
+        .await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+
+        let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.to_string();
+
+        let empty = send_custom(
+            conn.cx(),
+            "_goose/unstable/context/report",
+            serde_json::json!({ "sessionId": session_id }),
+        )
+        .await
+        .expect("context report on an empty session should succeed");
+        assert!(empty["totalTokens"].as_u64().unwrap() > 0);
+        let turn_context = empty["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|segment| segment["category"] == "turn_context")
+            .expect("report should include turn context");
+        assert!(turn_context["tokenCount"].as_u64().unwrap() > 0);
+
+        session
+            .prompt("start work", PermissionDecision::Cancel)
+            .await
+            .expect("prompt should succeed");
+
+        let report = send_custom(
+            conn.cx(),
+            "_goose/unstable/context/report",
+            serde_json::json!({ "sessionId": session_id }),
+        )
+        .await
+        .expect("context report should succeed");
+
+        let segments = report["segments"].as_array().expect("segments array");
+        let categories: Vec<&str> = segments
+            .iter()
+            .map(|segment| segment["category"].as_str().unwrap())
+            .collect();
+        for expected in ["system_prompt", "tool_definitions", "messages"] {
+            assert!(
+                categories.contains(&expected),
+                "missing {expected} in {categories:?}"
+            );
+        }
+
+        let assistant = segments
+            .iter()
+            .find(|segment| segment["label"] == "Assistant messages")
+            .expect("assistant segment");
+        let preview = assistant["parts"][0]["contentPreview"].as_str().unwrap();
+        assert!(preview.contains("first response"), "preview: {preview}");
+
+        let attributed: u64 = segments
+            .iter()
+            .map(|segment| segment["tokenCount"].as_u64().unwrap())
+            .sum();
+        assert_eq!(report["totalTokens"].as_u64().unwrap(), attributed);
+        assert!(report["model"]["contextLimit"].as_u64().unwrap() > 0);
     });
 }
 

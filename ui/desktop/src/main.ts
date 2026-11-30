@@ -26,7 +26,6 @@ import started from 'electron-squirrel-startup';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, spawn, execFile } from 'child_process';
-import 'dotenv/config';
 import { connectRemoteBackend } from './remoteBackends';
 import { installBackendCertificateVerifiers } from './backendCertificateVerifier';
 import { configureProxy } from './proxy';
@@ -197,6 +196,7 @@ const validLanguageSettings = new Set<Settings['language']>([
   'de',
   'it',
   'pt',
+  'nl',
   'id',
   'ms',
   'vi',
@@ -1256,6 +1256,7 @@ const createChat = async (
 
     mainWindow = new BrowserWindow({
       show: false,
+      autoHideMenuBar: process.platform === 'linux',
       titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
       trafficLightPosition: process.platform === 'darwin' ? { x: 20, y: 16 } : undefined,
       vibrancy: process.platform === 'darwin' ? 'window' : undefined,
@@ -1960,6 +1961,7 @@ const validSettingKeys: Set<string> = new Set([
   'seenAnnouncementIds',
   'disableAutoDownload',
   'recentModels',
+  'showThinking',
 ]);
 
 ipcMain.handle('set-setting', (_event, key: SettingKey, value: unknown) => {
@@ -3029,6 +3031,7 @@ async function appMain() {
       );
       const appWindow = new BrowserWindow({
         title: formatAppName(gooseApp.name),
+        autoHideMenuBar: process.platform === 'linux',
         width: gooseApp.width ?? 800,
         height: gooseApp.height ?? 600,
         resizable: gooseApp.resizable ?? true,
