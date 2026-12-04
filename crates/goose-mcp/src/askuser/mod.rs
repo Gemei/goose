@@ -5,12 +5,17 @@ use std::{
 
 use indoc::formatdoc;
 use rmcp::{
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    handler::server::{
+        router::tool::ToolRouter,
+        tool::{InputResponses as ToolInputResponses, RequestState},
+        wrapper::Parameters,
+    },
     model::{
-        BooleanSchema, CallToolResult, ContentBlock, ElicitRequestParams, ElicitationAction,
-        ElicitationSchema, EnumSchema, ErrorData, Implementation, InitializeResult,
-        LegacyEnumSchema, PrimitiveSchemaDefinition, ServerCapabilities, ServerConfig,
-        StringSchema,
+        BooleanSchema, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
+        ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema, EnumSchema,
+        ErrorData, Implementation, InitializeResult, InputRequest, InputRequests,
+        InputRequiredResult, LegacyEnumSchema, PrimitiveSchemaDefinition, ProtocolVersion,
+        ServerCapabilities, ServerConfig, StringSchema,
     },
     schemars::JsonSchema,
     service::RequestContext,
@@ -22,6 +27,10 @@ const KEY_NOTE: &str = "Optional Instructions";
 const MAX_NAME_LEN: usize = 72;
 const MAX_OPTIONS: usize = 10;
 const MAX_QUESTIONS: usize = 8;
+/// Key of our single entry in `inputRequests` / `inputResponses` (MCP 2026-07-28 MRTR).
+const MRTR_INPUT_KEY: &str = "ask_user_cards";
+/// Opaque `requestState` marker echoed back by the client on the retry round.
+const MRTR_REQUEST_STATE: &str = "ask_user_cards:v1";
 
 fn default_true() -> bool {
     true
@@ -192,7 +201,9 @@ impl AskUserServer {
         &self,
         Parameters(params): Parameters<CardsParams>,
         context: RequestContext<RoleServer>,
-    ) -> Result<CallToolResult, ErrorData> {
+        RequestState(request_state): RequestState,
+        ToolInputResponses(input_responses): ToolInputResponses,
+    ) -> Result<CallToolResponse, ErrorData> {
         let notes_field = params.notes_field;
         let title = params.title.clone();
         let questions = params.into_questions();
@@ -208,6 +219,8 @@ impl AskUserServer {
             notes_field,
             what,
             "ask_user_cards",
+            request_state,
+            input_responses,
         )
         .await
     }
@@ -225,6 +238,47 @@ impl ServerHandler for AskUserServer {
     }
 }
 
+/// True when the peer negotiated MCP 2026-07-28 or newer. Those protocol versions forbid
+/// server-to-client requests (`elicitation/create`); a tool must instead return an
+/// `InputRequiredResult` and finish the call when the client retries with the answers (MRTR).
+fn uses_mrtr(context: &RequestContext<RoleServer>) -> bool {
+    context
+        .protocol_version()
+        .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28)
+}
+
+fn cancelled_text(what: &str, summary: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) => format!(
+            "The {what} was cancelled/dismissed without an answer. ({detail})\nQuestions: {summary}"
+        ),
+        None => {
+            format!("The {what} was cancelled/dismissed without an answer.\nQuestions: {summary}")
+        }
+    }
+}
+
+fn answer_text(
+    result: ElicitResult,
+    meta: &[QuestionMeta],
+    notes_field: bool,
+    what: &str,
+    summary: &str,
+) -> String {
+    match result.action {
+        ElicitationAction::Decline => {
+            format!("User DECLINED to answer the {what}.\nQuestions: {summary}")
+        }
+        ElicitationAction::Cancel => cancelled_text(what, summary, None),
+        ElicitationAction::Accept => {
+            let content = result.content.unwrap_or_else(|| serde_json::json!({}));
+            render_answers(meta, &content, notes_field, what)
+        }
+        _ => cancelled_text(what, summary, None),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn elicit_form(
     context: RequestContext<RoleServer>,
     title: Option<String>,
@@ -232,13 +286,16 @@ async fn elicit_form(
     notes_field: bool,
     what: &str,
     tool_name: &str,
-) -> Result<CallToolResult, ErrorData> {
+    request_state: Option<String>,
+    input_responses: Option<rmcp::model::InputResponses>,
+) -> Result<CallToolResponse, ErrorData> {
     let built = match build_form(title, questions, notes_field) {
         Ok(built) => built,
         Err(error) => {
             return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                 "{tool_name} invalid input: {error}"
-            ))]));
+            ))])
+            .into());
         }
     };
 
@@ -247,37 +304,59 @@ async fn elicit_form(
         .collect::<Vec<_>>()
         .join(", ");
 
-    let result = match context
-        .peer
-        .create_elicitation(ElicitRequestParams::FormElicitationParams {
-            meta: None,
-            message: built.message,
-            requested_schema: built.schema,
-        })
-        .await
-    {
-        Ok(result) => result,
-        Err(error) => {
-            return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                "The {what} was cancelled/dismissed without an answer. ({error})\nQuestions: {summary}"
-            ))]));
-        }
+    let params = ElicitRequestParams::FormElicitationParams {
+        meta: None,
+        message: built.message.clone(),
+        requested_schema: built.schema.clone(),
     };
 
-    let text = match result.action {
-        ElicitationAction::Decline => format!(
-            "User DECLINED to answer the {what}.\nQuestions: {summary}"
-        ),
-        ElicitationAction::Cancel => {
-            format!("The {what} was cancelled/dismissed without an answer.\nQuestions: {summary}")
+    // MCP 2026-07-28+: no server-to-client requests. Round 1 returns an
+    // InputRequiredResult carrying the form; the client shows it and retries this same
+    // tools/call with `inputResponses` (and our `requestState` echoed). Round 2 renders the answer.
+    if uses_mrtr(&context) {
+        if input_responses.is_none() {
+            let mut requests = InputRequests::new();
+            requests.insert(
+                MRTR_INPUT_KEY.to_string(),
+                InputRequest::Elicitation(ElicitRequest::new(params)),
+            );
+            return Ok(InputRequiredResult::new(
+                Some(requests),
+                Some(MRTR_REQUEST_STATE.to_string()),
+            )
+            .into());
         }
-        ElicitationAction::Accept => {
-            let content = result.content.unwrap_or_else(|| serde_json::json!({}));
-            render_answers(&built.meta, &content, notes_field, what)
+
+        let _ = request_state; // opaque marker only; the retry carries the same arguments.
+        let text = match input_responses
+            .as_ref()
+            .and_then(|responses| responses.get(MRTR_INPUT_KEY))
+        {
+            Some(value) => match serde_json::from_value::<ElicitResult>(value.clone()) {
+                Ok(result) => answer_text(result, &built.meta, notes_field, what, &summary),
+                Err(error) => cancelled_text(what, &summary, Some(&error.to_string())),
+            },
+            None => cancelled_text(what, &summary, Some("no response from client")),
+        };
+        return Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into());
+    }
+
+    // MCP <= 2025-11-25: classic server-to-client elicitation request.
+    let result = match context.peer.create_elicitation(params).await {
+        Ok(result) => result,
+        Err(error) => {
+            return Ok(
+                CallToolResult::success(vec![ContentBlock::text(cancelled_text(
+                    what,
+                    &summary,
+                    Some(&error.to_string()),
+                ))])
+                .into(),
+            );
         }
-        _ => format!("The {what} was cancelled/dismissed without an answer.\nQuestions: {summary}"),
     };
-    Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+    let text = answer_text(result, &built.meta, notes_field, what, &summary);
+    Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
 }
 
 fn collapse_ws(text: &str) -> String {
@@ -304,7 +383,9 @@ fn short_name(text: &str, used: &mut HashMap<String, usize>) -> String {
 }
 
 fn norm_options(raw: Vec<OptionItem>) -> Vec<AskOption> {
-    raw.into_iter().filter_map(OptionItem::into_option).collect()
+    raw.into_iter()
+        .filter_map(OptionItem::into_option)
+        .collect()
 }
 
 fn dedupe_labels(opts: Vec<AskOption>) -> Vec<AskOption> {
@@ -513,9 +594,9 @@ fn build_form(
 
     properties.insert(
         KEY_NOTE.to_string(),
-        PrimitiveSchemaDefinition::String(StringSchema::new().description(
-            "OPTIONAL: extra context, constraints, or comments.",
-        )),
+        PrimitiveSchemaDefinition::String(
+            StringSchema::new().description("OPTIONAL: extra context, constraints, or comments."),
+        ),
     );
     order.push(KEY_NOTE.to_string());
 
@@ -597,7 +678,11 @@ fn render_answers(
                 ));
                 answered += 1;
             } else {
-                lines.push(format!("[{}] {}\n    No answer (skipped).", i + 1, m.question));
+                lines.push(format!(
+                    "[{}] {}\n    No answer (skipped).",
+                    i + 1,
+                    m.question
+                ));
             }
         } else {
             let chosen: Vec<&str> = m
@@ -749,15 +834,16 @@ mod tests {
     fn multi_select_recommended_is_first_property() {
         let mut question = q(
             "How mandatory?",
-            vec![label("Every account"), label("Admins only"), label("Optional")],
+            vec![
+                label("Every account"),
+                label("Admins only"),
+                label("Optional"),
+            ],
             Some("Optional"),
         );
         question.allow_multiple = true;
         let built = build_form(None, vec![question], false).unwrap();
-        assert_eq!(
-            built.schema.property_order.as_ref().unwrap()[0],
-            "Optional"
-        );
+        assert_eq!(built.schema.property_order.as_ref().unwrap()[0], "Optional");
         assert_eq!(built.meta[0].opts[0].label, "Optional");
         assert_eq!(built.meta[0].opts[1].label, "Every account");
     }
@@ -809,5 +895,99 @@ mod tests {
     fn rejects_single_option() {
         let err = build_form(None, vec![q("Q?", vec![label("A")], None)], false).unwrap_err();
         assert!(err.contains(">= 2 options"));
+    }
+
+    // ---- end-to-end: client <-> AskUserServer over an in-memory duplex ----
+    use rmcp::{
+        model::{
+            CallToolRequestParams, ClientCapabilities, ElicitRequestParams, ElicitResult,
+            ElicitationAction, InitializeRequestParams, ProtocolVersion,
+        },
+        service::{serve_directly, RoleClient, RoleServer},
+        ClientHandler,
+    };
+
+    #[derive(Clone)]
+    struct PickFirst;
+
+    impl ClientHandler for PickFirst {
+        async fn create_elicitation(
+            &self,
+            request: ElicitRequestParams,
+            _context: rmcp::service::RequestContext<RoleClient>,
+        ) -> Result<ElicitResult, ErrorData> {
+            let ElicitRequestParams::FormElicitationParams {
+                requested_schema, ..
+            } = request
+            else {
+                panic!("expected form elicitation");
+            };
+            let key = requested_schema
+                .properties
+                .keys()
+                .find(|k| k.starts_with("Pick a colour"))
+                .expect("question key")
+                .clone();
+            Ok(ElicitResult::new(ElicitationAction::Accept)
+                .with_content(serde_json::json!({ key: "Blue" })))
+        }
+    }
+
+    async fn run_ask(protocol: ProtocolVersion) -> String {
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        let client_info = InitializeRequestParams::new(
+            ClientCapabilities::builder().enable_elicitation().build(),
+            Implementation::new("test-client", "0.0.0"),
+        )
+        .with_protocol_version(protocol.clone());
+        let mut server_info =
+            InitializeResult::new(ServerCapabilities::builder().enable_tools().build());
+        server_info.protocol_version = protocol;
+
+        let server_task = tokio::spawn(async move {
+            let running = serve_directly::<RoleServer, _, _, _, _>(
+                AskUserServer::new(),
+                server_io,
+                Some(client_info),
+            );
+            let _ = running.waiting().await;
+        });
+        let client = serve_directly::<RoleClient, _, _, _, _>(
+            PickFirst,
+            client_io,
+            Some(server_info.into()),
+        );
+        let args = serde_json::json!({
+            "question": "Pick a colour",
+            "options": ["Red", "Blue"],
+        });
+        let result = client
+            .call_tool(
+                CallToolRequestParams::new("ask_user_cards")
+                    .with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await
+            .expect("call_tool");
+        server_task.abort();
+        result
+            .content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[tokio::test]
+    async fn ask_user_cards_works_on_protocol_2026_07_28_via_input_required() {
+        let text = run_ask(ProtocolVersion::V_2026_07_28).await;
+        assert!(text.contains("Blue"), "unexpected answer: {text}");
+        assert!(!text.contains("cancelled"), "unexpected answer: {text}");
+    }
+
+    #[tokio::test]
+    async fn ask_user_cards_still_works_on_legacy_protocol_via_elicitation() {
+        let text = run_ask(ProtocolVersion::V_2025_11_25).await;
+        assert!(text.contains("Blue"), "unexpected answer: {text}");
+        assert!(!text.contains("cancelled"), "unexpected answer: {text}");
     }
 }
